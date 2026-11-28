@@ -24,12 +24,15 @@ pub enum Op {
     /// to be findable by name at run time, and the name has to live somewhere the VM can
     /// reach, so it goes in the constant table with everything else.
     DefineGlobal(usize),
+    DefineConstGlobal(usize),
     GetGlobal(usize),
     SetGlobal(usize),
+    SetConstGlobal(usize),
     /// A slot in the current call frame's window of the stack. Resolved at compile time,
     /// which is the whole reason locals are faster than globals.
     GetLocal(usize),
     SetLocal(usize),
+    SetConstLocal(usize),
 
     Equal,
     NotEqual,

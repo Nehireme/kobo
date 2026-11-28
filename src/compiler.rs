@@ -71,8 +71,79 @@ impl<'a> Compiler<'a> {
     // --- statements -------------------------------------------------------------------
 
     fn statement(&mut self, stmt: &Stmt) {
-        // TODO(you): emit code for one statement.
-        todo!("statement")
+        match stmt {
+            Stmt::Expression(expr) => {
+                let line = self.expression(expr);
+                self.chunk.write(Op::Pop, line);
+            }
+            Stmt::Print(expr) => {
+                let line = self.expression(expr);
+                self.chunk.write(Op::Print, line);
+            }
+            Stmt::Var { name, initialiser, slot } => {
+                let line = match initialiser {
+                    Some(expr) => self.expression(expr),
+                    None => {
+                        self.chunk.write(Op::Nil, name.line);
+                        name.line
+                    }
+                };
+                self.declare(&name.lexeme, *slot, line);
+            }
+            Stmt::Const { name, initialiser, slot } => {
+                let line = self.expression(initialiser);
+                self.declare_const(&name.lexeme, *slot, line);
+            }
+            Stmt::Block { body, locals } => {
+                self.statements(body);
+                self.end_scope(*locals);
+            }
+            Stmt::If { condition, then_branch, else_branch } => {
+                let condition_line = self.expression(condition);
+                let else_jump = self.chunk.write(Op::JumpIfFalse(0), condition_line);
+                self.chunk.write(Op::Pop, condition_line);
+                self.statement(then_branch);
+                let end_jump = self.chunk.write(Op::Jump(0), condition_line);
+                self.patch(else_jump);
+                self.chunk.write(Op::Pop, condition_line);
+                if let Some(alt) = else_branch {
+                    self.statement(alt);
+                }
+                self.patch(end_jump);
+            }
+            Stmt::While { condition, body } => {
+                let loop_start = self.chunk.code.len();
+                let condition_line = self.expression(condition);
+                let exit_jump = self.chunk.write(Op::JumpIfFalse(0), condition_line);
+                self.chunk.write(Op::Pop, condition_line);
+                self.statement(body);
+                self.chunk.write(Op::Jump(loop_start), condition_line);
+                self.patch(exit_jump);
+                self.chunk.write(Op::Pop, condition_line);
+            }
+            Stmt::Function { index, name, slot } => {
+                let value = Value::Function {
+                    index: *index,
+                    name: name.clone(),
+                };
+                let constant = self.chunk.constant(value);
+                self.chunk.write(Op::Constant(constant), self.program.functions[*index].line);
+                if slot.is_none() {
+                    let name_index = self.name_constant(name);
+                    self.chunk.write(Op::DefineGlobal(name_index), self.program.functions[*index].line);
+                }
+            }
+            Stmt::Return(value) => {
+                let line = match value {
+                    Some(expr) => self.expression(expr),
+                    None => {
+                        self.chunk.write(Op::Nil, 1);
+                        1
+                    }
+                };
+                self.chunk.write(Op::Return, line);
+            }
+        }
     }
 
     // --- expressions ------------------------------------------------------------------
@@ -80,8 +151,117 @@ impl<'a> Compiler<'a> {
     /// Emits the code for `expr` and returns the line the caller should attribute its own
     /// follow-up instruction to.
     fn expression(&mut self, expr: &Expr) -> usize {
-        // TODO(you): emit code for one expression, and return the line it came from.
-        todo!("expression")
+        match expr {
+            Expr::Literal { value, line } => {
+                let index = self.chunk.constant(value.clone());
+                match value {
+                    Value::Nil => { self.chunk.write(Op::Nil, *line); }
+                    Value::Bool(true) => { self.chunk.write(Op::True, *line); }
+                    Value::Bool(false) => { self.chunk.write(Op::False, *line); }
+                    _ => { self.chunk.write(Op::Constant(index), *line); }
+                }
+                *line
+            }
+            Expr::Grouping(inner) => self.expression(inner),
+            Expr::Variable { name, at } => match at {
+                Resolved::Global => {
+                    let index = self.name_constant(&name.lexeme);
+                    self.chunk.write(Op::GetGlobal(index), name.line);
+                    name.line
+                }
+                Resolved::ConstGlobal => {
+                    let index = self.name_constant(&name.lexeme);
+                    self.chunk.write(Op::GetGlobal(index), name.line);
+                    name.line
+                }
+                Resolved::Local { slot, .. } => {
+                    self.chunk.write(Op::GetLocal(*slot), name.line);
+                    name.line
+                }
+                Resolved::ConstLocal { slot, .. } => {
+                    self.chunk.write(Op::GetLocal(*slot), name.line);
+                    name.line
+                }
+            },
+            Expr::Assign { name, value, at } => {
+                let line = self.expression(value);
+                match at {
+                    Resolved::Global => {
+                        let index = self.name_constant(&name.lexeme);
+                        self.chunk.write(Op::SetGlobal(index), line);
+                    }
+                    Resolved::ConstGlobal => {
+                        let index = self.name_constant(&name.lexeme);
+                        self.chunk.write(Op::SetConstGlobal(index), line);
+                    }
+                    Resolved::Local { slot, .. } => {
+                        self.chunk.write(Op::SetLocal(*slot), line);
+                    }
+                    Resolved::ConstLocal { slot, .. } => {
+                        self.chunk.write(Op::SetConstLocal(*slot), line);
+                    }
+                }
+                line
+            }
+            Expr::Call { callee, args, paren } => {
+                let mut line = self.expression(callee);
+                for arg in args {
+                    line = self.expression(arg);
+                }
+                self.chunk.write(Op::Call(args.len()), paren.line);
+                paren.line
+            }
+            Expr::Unary { op, right } => {
+                let line = self.expression(right);
+                match op.kind {
+                    TokenType::Bang => { self.chunk.write(Op::Not, line); }
+                    TokenType::Minus => { self.chunk.write(Op::Negate, line); }
+                    _ => unreachable!(),
+                }
+                op.line
+            }
+            Expr::Binary { left, op, right } => {
+                let line = self.expression(left);
+                self.expression(right);
+                let op_line = op.line;
+                match op.kind {
+                    TokenType::Plus => self.chunk.write(Op::Add, op_line),
+                    TokenType::Minus => self.chunk.write(Op::Subtract, op_line),
+                    TokenType::Star => self.chunk.write(Op::Multiply, op_line),
+                    TokenType::Slash => self.chunk.write(Op::Divide, op_line),
+                    TokenType::EqualEqual => self.chunk.write(Op::Equal, op_line),
+                    TokenType::BangEqual => self.chunk.write(Op::NotEqual, op_line),
+                    TokenType::Greater => self.chunk.write(Op::Greater, op_line),
+                    TokenType::GreaterEqual => self.chunk.write(Op::GreaterEqual, op_line),
+                    TokenType::Less => self.chunk.write(Op::Less, op_line),
+                    TokenType::LessEqual => self.chunk.write(Op::LessEqual, op_line),
+                    _ => unreachable!(),
+                };
+                op_line
+            }
+            Expr::Logical { left, op, right } => {
+                let line = self.expression(left);
+                match op.kind {
+                    TokenType::And => {
+                        let end = self.chunk.write(Op::JumpIfFalse(0), line);
+                        self.chunk.write(Op::Pop, line);
+                        self.expression(right);
+                        self.patch(end);
+                        op.line
+                    }
+                    TokenType::Or => {
+                        let right_jump = self.chunk.write(Op::JumpIfFalse(0), line);
+                        let end_jump = self.chunk.write(Op::Jump(0), line);
+                        self.patch(right_jump);
+                        self.chunk.write(Op::Pop, line);
+                        self.expression(right);
+                        self.patch(end_jump);
+                        op.line
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        }
     }
 
     // --- names ------------------------------------------------------------------------
@@ -94,9 +274,17 @@ impl<'a> Compiler<'a> {
     /// resolver's answer and `in_function` is the one case it cannot express on its own:
     /// the script's outermost declarations are globals and a function body's are not.
     fn declare(&mut self, name: &str, slot: Option<usize>, line: usize) {
-        // TODO(you): a global is written into the globals map; a local is already on the stack
-        //            in the slot resolver.rs gave it, so it emits nothing.
-        todo!("declare")
+        if slot.is_none() && (!self.in_function) {
+            let index = self.name_constant(name);
+            self.chunk.write(Op::DefineGlobal(index), line);
+        }
+    }
+
+    fn declare_const(&mut self, name: &str, slot: Option<usize>, line: usize) {
+        if slot.is_none() && !self.in_function {
+            let index = self.name_constant(name);
+            self.chunk.write(Op::DefineConstGlobal(index), line);
+        }
     }
 
     fn name_constant(&mut self, name: &str) -> usize {
@@ -108,13 +296,17 @@ impl<'a> Compiler<'a> {
     /// work it out a second time. The interpreter dropped a whole `HashMap` here; the VM
     /// adjusts a stack pointer.
     fn end_scope(&mut self, locals: usize) {
-        // TODO(you): leave a scope: one Pop per local that dies here, and the resolver already
-        //            counted them onto the Block.
-        todo!("end_scope")
+        for _ in 0..locals {
+            self.chunk.write(Op::Pop, self.chunk.last_line());
+        }
     }
 
     fn patch(&mut self, at: usize) {
-        // TODO(you): fill in a forward jump, whose target was not known when it was emitted.
-        todo!("patch")
+        let target = self.chunk.code.len();
+        self.chunk.code[at] = match self.chunk.code[at] {
+            Op::Jump(_) => Op::Jump(target),
+            Op::JumpIfFalse(_) => Op::JumpIfFalse(target),
+            _ => unreachable!("only jumps are patched"),
+        };
     }
 }

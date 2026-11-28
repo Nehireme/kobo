@@ -44,6 +44,11 @@ pub enum Resolved {
         /// Position in the call frame's run of stack values. The VM indexes with it.
         slot: usize,
     },
+    ConstGlobal,
+    ConstLocal {
+        depth: usize,
+        slot: usize,
+    },
 }
 
 /// `Box` and nothing else. The tree owns its children outright, so no node ever borrows
@@ -100,6 +105,11 @@ pub enum Stmt {
         /// Absent means `nil` (spec section 3.1), but the tree records which was written.
         initialiser: Option<Expr>,
         /// The stack slot the resolver gave it, or `None` for a global.
+        slot: Option<usize>,
+    },
+    Const {
+        name: Token,
+        initialiser: Expr,
         slot: Option<usize>,
     },
     Block {

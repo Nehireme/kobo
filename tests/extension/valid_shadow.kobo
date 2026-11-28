@@ -1,0 +1,8 @@
+var value = 1;
+{
+  const value = 2;
+  print value;
+}
+print value;
+// expect: 2
+// expect: 1

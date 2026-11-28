@@ -49,6 +49,8 @@ impl Parser {
             self.fun_declaration()
         } else if self.matches(&[TokenType::Var]) {
             self.var_declaration()
+        } else if self.matches(&[TokenType::Const]) {
+            self.const_declaration()
         } else {
             self.statement()
         }
@@ -88,6 +90,14 @@ impl Parser {
         }
         self.consume(TokenType::Semicolon, "Expect ';' after variable declaration.")?;
         Ok(Stmt::Var { name: name_token, initialiser: initializer, slot: None, })
+    }
+
+    fn const_declaration(&mut self) -> Parsed<Stmt> {
+        let name = self.consume(TokenType::Identifier, "Expect variable name.")?;
+        self.consume(TokenType::Equal, "Expect '=' after const name.")?;
+        let initialiser = self.expression()?;
+        self.consume(TokenType::Semicolon, "Expect ';' after const declaration.")?;
+        Ok(Stmt::Const { name, initialiser, slot: None })
     }
 
     fn statement(&mut self) -> Parsed<Stmt> {
@@ -355,7 +365,7 @@ impl Parser {
                 return;
             }
             match self.peek().kind {
-                TokenType::Fun | TokenType::Var | TokenType::If | TokenType::While
+                TokenType::Const | TokenType::Fun | TokenType::Var | TokenType::If | TokenType::While
                 | TokenType::Print | TokenType::Return => return,
                 _ => {}
             }

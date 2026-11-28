@@ -36,10 +36,13 @@ fn instruction(c: &Chunk, op: Op) -> String {
     match op {
         Op::Constant(i) => format!("{:<14} {:>4} '{}'", "CONSTANT", i, c.constants[i]),
         Op::DefineGlobal(i) => format!("{:<14} {:>4} '{}'", "DEFINE_GLOBAL", i, c.constants[i]),
+        Op::DefineConstGlobal(i) => format!("{:<14} {:>4} '{}'", "DEFINE_CONST_GLOBAL", i, c.constants[i]),
         Op::GetGlobal(i) => format!("{:<14} {:>4} '{}'", "GET_GLOBAL", i, c.constants[i]),
         Op::SetGlobal(i) => format!("{:<14} {:>4} '{}'", "SET_GLOBAL", i, c.constants[i]),
+        Op::SetConstGlobal(i) => format!("{:<14} {:>4} '{}'", "SET_CONST_GLOBAL", i, c.constants[i]),
         Op::GetLocal(i) => format!("{:<14} {:>4}", "GET_LOCAL", i),
         Op::SetLocal(i) => format!("{:<14} {:>4}", "SET_LOCAL", i),
+        Op::SetConstLocal(i) => format!("{:<14} {:>4}", "SET_CONST_LOCAL", i),
         Op::Jump(t) => format!("{:<14} {:>4}", "JUMP", t),
         Op::JumpIfFalse(t) => format!("{:<14} {:>4}", "JUMP_IF_FALSE", t),
         Op::Call(n) => format!("{:<14} {:>4}", "CALL", n),

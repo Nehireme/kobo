@@ -8,15 +8,46 @@ use crate::ast::{Expr, Function, Program, Resolved, Stmt};
 /// which is what makes mutual recursion legal, so a name that matches no local is a
 /// global by construction. Spec section 7.
 pub fn resolve(program: &mut Program) {
-    // TODO(you): spec 7, 'The resolver': walk every function body in its own frame (4.3), then
-    //            the script. A function's body sees its own scopes and the globals and nothing
-    //            between.
-    todo!("resolve")
+    fn collect_const_globals(stmts: &[Stmt], names: &mut Vec<String>) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Const { name, .. } => names.push(name.lexeme.clone()),
+                Stmt::Block { body, .. } => collect_const_globals(body, names),
+                Stmt::If { then_branch, else_branch, .. } => {
+                    collect_const_globals(std::slice::from_ref(&**then_branch), names);
+                    if let Some(alt) = else_branch {
+                        collect_const_globals(std::slice::from_ref(&**alt), names);
+                    }
+                }
+                Stmt::While { body, .. } => collect_const_globals(std::slice::from_ref(&**body), names),
+                _ => {}
+            }
+        }
+    }
+
+    let mut const_globals = Vec::new();
+    collect_const_globals(&program.stmts, &mut const_globals);
+
+    for function in &mut program.functions {
+        let mut resolver = Resolver::default();
+        resolver.const_globals = const_globals.clone();
+        resolver.depth = 1;
+        for param in &function.params {
+            resolver.declare(param);
+            resolver.define(param);
+        }
+        resolver.statements(&mut function.body);
+    }
+
+    let mut resolver = Resolver::default();
+    resolver.const_globals = const_globals;
+    resolver.statements(&mut program.stmts);
 }
 
 struct Local {
     name: String,
     scope: usize,
+    is_const: bool,
     /// False between `declare` and `define`, so a binding is invisible while its own
     /// initialiser is resolved and `var a = a + 1;` reads the enclosing `a` (section 4.2).
     initialised: bool,
@@ -29,6 +60,7 @@ struct Local {
 #[derive(Default)]
 struct Resolver {
     locals: Vec<Local>,
+    const_globals: Vec<String>,
     depth: usize,
 }
 
@@ -36,28 +68,81 @@ impl Resolver {
     /// Returns how many locals the scope held: the number of `Pop`s the bytecode
     /// compiler owes for leaving it.
     fn end_scope(&mut self) -> usize {
-        // TODO(you): close a scope and report how many locals died in it, which is how many
-        //            Pops the bytecode compiler owes.
-        todo!("end_scope")
+        let count = self.locals.iter().rev().take_while(|local| local.scope == self.depth).count();
+        self.locals.truncate(self.locals.len() - count);
+        self.depth -= 1;
+        count
     }
 
     fn declare(&mut self, name: &str) {
-        // TODO(you): introduce a binding that is not usable yet; its own initialiser must not
-        //            see it (4.2).
-        todo!("declare")
+        if self.depth == 0 {
+            return;
+        }
+        self.locals.push(Local {
+            name: name.to_string(),
+            scope: self.depth,
+            is_const: false,
+            initialised: false,
+        });
+    }
+
+    fn declare_const(&mut self, name: &str) {
+        if self.depth == 0 {
+            return;
+        }
+        self.locals.push(Local {
+            name: name.to_string(),
+            scope: self.depth,
+            is_const: true,
+            initialised: false,
+        });
     }
 
     /// `None` at the top level of the script, where a declaration is a global.
     fn define(&mut self, name: &str) -> Option<usize> {
-        // TODO(you): make it usable, and hand back its stack slot.
-        todo!("define")
+        if self.depth == 0 {
+            return None;
+        }
+        if let Some(index) = self.locals.iter().rposition(|local| local.name == name) {
+            self.locals[index].initialised = true;
+            self.locals[index].is_const = false;
+            Some(index)
+        } else {
+            None
+        }
+    }
+
+    fn define_const(&mut self, name: &str) -> Option<usize> {
+        if self.depth == 0 {
+            if !self.const_globals.contains(&name.to_string()) {
+                self.const_globals.push(name.to_string());
+            }
+            return None;
+        }
+        if let Some(index) = self.locals.iter().rposition(|local| local.name == name) {
+            self.locals[index].initialised = true;
+            self.locals[index].is_const = true;
+            Some(index)
+        } else {
+            None
+        }
     }
 
     /// Innermost first, so the nearest declaration wins and an outer one stays shadowed.
     fn lookup(&self, name: &str) -> Resolved {
-        // TODO(you): innermost binding first, skipping any still initialising. A name that
-        //            matches no local is a global (spec 7).
-        todo!("lookup")
+        if let Some(index) = self.locals.iter().rposition(|local| local.name == name && local.initialised) {
+            let local = &self.locals[index];
+            let depth = self.depth - local.scope;
+            if local.is_const {
+                Resolved::ConstLocal { depth, slot: index }
+            } else {
+                Resolved::Local { depth, slot: index }
+            }
+        } else if self.const_globals.iter().any(|const_name| const_name == name) {
+            Resolved::ConstGlobal
+        } else {
+            Resolved::Global
+        }
     }
 
     fn statements(&mut self, stmts: &mut [Stmt]) {
@@ -81,6 +166,12 @@ impl Resolver {
                     self.expression(e);
                 }
                 *slot = self.define(&name.lexeme);
+            }
+
+            Stmt::Const { name, initialiser, slot } => {
+                self.declare_const(&name.lexeme);
+                self.expression(initialiser);
+                *slot = self.define_const(&name.lexeme);
             }
 
             Stmt::Block { body, locals } => {

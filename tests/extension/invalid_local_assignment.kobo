@@ -1,0 +1,5 @@
+{
+  const local = 7;
+  local = 8;
+}
+// [line 3] Runtime error: Cannot assign to a const.

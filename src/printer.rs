@@ -23,6 +23,8 @@ pub fn statement(stmt: &Stmt, program: &Program) -> String {
             Some(e) => format!("(var {} {})", name.lexeme, expression(e)),
             None => format!("(var {})", name.lexeme),
         },
+        Stmt::Const { name, initialiser, .. } =>
+            format!("(const {} {})", name.lexeme, expression(initialiser)),
         Stmt::Block { body, .. } => format!("(block{})", parts(body, program)),
         Stmt::Function { index, .. } => {
             let f = &program.functions[*index];
