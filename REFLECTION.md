@@ -39,4 +39,4 @@ separate `SetConstLocal` instructions. The tree walk can decide from the resolve
 The important extension history is commit `a1a3be3`, whose line
 `todo!("evaluate")` in `src/interpreter.rs` left all evaluation unfinished, and the fixed
 commit for this implementation replaces it with the real operand, short-circuit, and assignment
-logic; its hash is recorded at submission by this repository's new CA3 commit.
+logic; the fixed commit hash is `955e708`.
